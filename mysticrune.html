@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mystic Runes</title>
+<style>
+  body { margin:0; background:#1a0a2e; color:#e8d5b7; font-family:Arial,sans-serif; text-align:center; }
+  h1 { color:#f0c040; font-size:2.5rem; margin:20px 0 5px; }
+  .sub { color:#a070ff; font-style:italic; margin:0 0 15px; }
+  .hud { display:flex; justify-content:center; gap:40px; margin:10px 0; font-size:1.1rem; }
+  .hud b { color:#f0c040; }
+  #msg { min-height:28px; font-size:1.2rem; margin:8px 0; }
+  .ok { color:#44ff88; } .err { color:#ff4444; }
+  #grid { display:grid; grid-template-columns:repeat(4,85px); gap:10px; justify-content:center; margin:10px auto; }
+  .cell {
+    width:85px; height:85px; font-size:2rem; cursor:pointer;
+    background:#2d1b5e; border:2px solid #4a2d8a; border-radius:8px;
+    display:flex; align-items:center; justify-content:center;
+    transition:transform .2s,border-color .2s; user-select:none;
+  }
+  .cell:hover:not(.match) { transform:scale(1.08); border-color:#f0c040; }
+  .cell.sel   { border-color:#a070ff; transform:scale(1.1); box-shadow:0 0 18px #a070ff; }
+  .cell.match { border-color:#44ff88; background:#0a3020; cursor:default; animation:pop .3s; }
+  .cell.wrong { border-color:#ff4444; animation:shake .4s; }
+  @keyframes pop   { 0%{transform:scale(1)} 50%{transform:scale(1.2)} 100%{transform:scale(1)} }
+  @keyframes shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-6px)} 75%{transform:translateX(6px)} }
+  button {
+    margin:8px; padding:10px 28px; font-size:1rem; cursor:pointer;
+    background:#2d1b5e; color:#f0c040; border:2px solid #f0c040;
+    border-radius:6px; transition:background .2s;
+  }
+  button:hover { background:#4a2d8a; }
+  #riddle-box { display:none; max-width:520px; margin:10px auto; }
+  #riddle-box p { background:#2d1b5e; border:1px solid #a070ff; border-radius:8px; padding:14px; font-style:italic; }
+  .opts { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .opt { background:#2d1b5e; border:2px solid #4a2d8a; color:#e8d5b7; padding:12px; border-radius:6px; cursor:pointer; font-size:1rem; }
+  .opt:hover { border-color:#f0c040; }
+  .opt.right { border-color:#44ff88; background:#0a3020; }
+  .opt.wrong { border-color:#ff4444; background:#300a0a; }
+  #end { display:none; padding:30px; }
+  #end h2 { font-size:2rem; color:#f0c040; }
+</style>
+</head>
+<body>
+
+<h1>🔮 Mystic Runes</h1>
+<p class="sub">A Fantasy Puzzle Game</p>
+
+<div class="hud">
+  <div>Score: <b id="sc">0</b></div>
+  <div>Lives: <b id="lv">❤❤❤</b></div>
+  <div>Puzzle: <b id="pn">1/3</b></div>
+</div>
+
+<div id="msg"></div>
+<div id="grid"></div>
+
+<div id="riddle-box">
+  <p id="riddle-text"></p>
+  <div class="opts" id="opts"></div>
+</div>
+
+<div id="end">
+  <h2 id="end-title"></h2>
+  <p id="end-msg"></p>
+  <button onclick="location.reload()">Play Again</button>
+</div>
+
+<div id="btns">
+  <button onclick="hint()">💡 Hint (-50 pts)</button>
+  <button onclick="skip()">⏩ Skip (lose life)</button>
+</div>
+
+<script>
+// ── State ─────────────────────────────────────────────────────
+let score = 0, lives = 3, puzzle = 0;
+let sel = null, matched = 0, totalPairs = 0, locked = false;
+
+const RUNES = [
+  ['🔥','💧','🌿','⚡','🌙','🌟'],
+  null,
+  ['🦋','🍄','🌸','🦚','🌺','🍀','🌈','🐉']
+];
+
+const RIDDLE = {
+  q: "I have roots in ancient soil and branches reaching the stars. I am the bridge between earth and sky — the oldest magic. What am I?",
+  opts: ["A Dragon", "A World Tree", "A River", "A Mountain"],
+  ans: 1
+};
+
+const HINTS = [
+  "Each rune has exactly one twin — start from corners and work inward.",
+  "Think of Norse mythology: the great tree connecting all nine realms.",
+  "Eight pairs total — work row by row to track what you have already seen."
+];
+
+// ── Helpers ───────────────────────────────────────────────────
+function msg(text, cls) {
+  const el = document.getElementById('msg');
+  el.textContent = text; el.className = cls || '';
+}
+
+function updateHUD() {
+  document.getElementById('sc').textContent = score;
+  document.getElementById('lv').textContent = '❤'.repeat(lives) + '🖤'.repeat(3 - lives);
+  document.getElementById('pn').textContent = (puzzle + 1) + '/3';
+}
+
+function loseLife() {
+  lives--; updateHUD();
+  if (lives <= 0) endGame(false);
+}
+
+// ── Match Puzzle ──────────────────────────────────────────────
+function loadMatch(runeSet) {
+  document.getElementById('riddle-box').style.display = 'none';
+  const grid = document.getElementById('grid');
+  grid.style.display = 'grid'; grid.innerHTML = '';
+  sel = null; matched = 0; locked = false; totalPairs = runeSet.length;
+
+  [...runeSet, ...runeSet].sort(() => Math.random() - 0.5).forEach((r, i) => {
+    const d = document.createElement('div');
+    d.className = 'cell'; d.dataset.r = r; d.dataset.i = i; d.textContent = r;
+    d.onclick = () => clickCell(d);
+    grid.appendChild(d);
+  });
+  msg('Match all rune pairs to restore the seal!');
+}
+
+function clickCell(cell) {
+  if (locked || cell.classList.contains('match') || cell === sel) return;
+  cell.classList.add('sel');
+  if (!sel) { sel = cell; return; }
+
+  const prev = sel; sel = null; locked = true;
+
+  if (prev.dataset.r === cell.dataset.r) {
+    prev.classList.replace('sel','match'); cell.classList.replace('sel','match');
+    score += 100; matched++; updateHUD();
+    msg('✨ Pair restored!', 'ok');
+    locked = false;
+    if (matched >= totalPairs) setTimeout(nextPuzzle, 800);
+  } else {
+    prev.classList.add('wrong'); cell.classList.add('wrong');
+    msg('✗ No match — try again.', 'err');
+    setTimeout(() => { [prev,cell].forEach(c=>c.classList.remove('sel','wrong')); locked=false; }, 700);
+    loseLife();
+  }
+}
+
+// ── Riddle Puzzle ─────────────────────────────────────────────
+function loadRiddle() {
+  document.getElementById('grid').style.display = 'none';
+  document.getElementById('riddle-box').style.display = 'block';
+  document.getElementById('riddle-text').textContent = '"' + RIDDLE.q + '"';
+  const opts = document.getElementById('opts');
+  opts.innerHTML = '';
+  RIDDLE.opts.forEach((o, i) => {
+    const b = document.createElement('button');
+    b.className = 'opt'; b.textContent = o;
+    b.onclick = () => checkRiddle(i, b);
+    opts.appendChild(b);
+  });
+  msg('The oracle speaks — choose wisely.');
+}
+
+function checkRiddle(i, btn) {
+  document.querySelectorAll('.opt').forEach(b => b.onclick = null);
+  if (i === RIDDLE.ans) {
+    btn.classList.add('right'); score += 200; updateHUD();
+    msg('✨ Correct! The oracle is pleased.', 'ok');
+    setTimeout(nextPuzzle, 900);
+  } else {
+    btn.classList.add('wrong');
+    document.querySelectorAll('.opt')[RIDDLE.ans].classList.add('right');
+    msg('✗ Wrong — the correct answer is revealed.', 'err');
+    loseLife();
+  }
+}
+
+// ── Flow ──────────────────────────────────────────────────────
+function loadPuzzle() { updateHUD(); puzzle === 1 ? loadRiddle() : loadMatch(RUNES[puzzle]); }
+
+function nextPuzzle() {
+  puzzle++;
+  if (puzzle >= 3) endGame(true);
+  else { msg(''); loadPuzzle(); }
+}
+
+function hint()  { score=Math.max(0,score-50); updateHUD(); msg('💡 '+HINTS[puzzle],'ok'); }
+function skip()  { loseLife(); if(lives>0) nextPuzzle(); }
+
+function endGame(won) {
+  ['grid','riddle-box','btns'].forEach(id => document.getElementById(id).style.display='none');
+  document.getElementById('msg').textContent='';
+  document.getElementById('end').style.display='block';
+  document.getElementById('end-title').textContent = won ? '🏆 Quest Complete!' : '💀 Darkness Wins...';
+  document.getElementById('end-msg').textContent =
+    (won?'You restored the ancient runes! ':'The realm has fallen. ')+'Final Score: '+score;
+}
+
+loadPuzzle();
+</script>
+</body>
+</html>
